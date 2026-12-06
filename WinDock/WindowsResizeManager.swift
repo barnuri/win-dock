@@ -315,7 +315,7 @@ class WindowsResizeManager: ObservableObject {
                     width: screen.visibleFrame.width,
                     height: screen.visibleFrame.height
                 )
-                if Self.framesMatch(windowFrame, visibleFrameCG),
+                if Self.framesMatch(windowFrame, visibleFrameCG), !isNativeFullScreen(axWindow),
                    let actual = axFrame(of: axWindow), !Self.framesMatch(actual, newFrame),
                    pressZoomButton(of: axWindow) {
                     AppLogger.shared.info("\(appName) kept its maximized frame; left zoom state and retrying")
@@ -358,6 +358,16 @@ class WindowsResizeManager: ObservableObject {
     private static func framesMatch(_ a: CGRect, _ b: CGRect) -> Bool {
         abs(a.minX - b.minX) < 2 && abs(a.minY - b.minY) < 2
             && abs(a.width - b.width) < 2 && abs(a.height - b.height) < 2
+    }
+
+    /// A native full-screen window (green button without Option) lives in its own Space; on
+    /// notched displays its frame equals the visible frame, so it must be ruled out explicitly.
+    private func isNativeFullScreen(_ axWindow: AXUIElement) -> Bool {
+        var valueRef: CFTypeRef?
+        guard AXUIElementCopyAttributeValue(axWindow, "AXFullScreen" as CFString, &valueRef) == .success else {
+            return false
+        }
+        return (valueRef as? Bool) ?? false
     }
 
     private func pressZoomButton(of axWindow: AXUIElement) -> Bool {
