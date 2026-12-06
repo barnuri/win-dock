@@ -31,7 +31,6 @@ class NotificationPositionManager: NSObject, ObservableObject {
     @Published var isProcessing: Bool = false
     
     private let notificationCenterBundleID: String = "com.apple.notificationcenterui"
-    private let paddingAboveDock: CGFloat = 30
     private var axObserver: AXObserver?
     private var observedApp: AXUIElement?
     private var observerRunLoop: CFRunLoop?
@@ -45,6 +44,10 @@ class NotificationPositionManager: NSObject, ObservableObject {
     private var widgetMonitorTimer: Timer?
     private var lastWidgetWindowCount: Int = 0
     private var pollingEndTime: Date?
+    /// Banners grow when hovered (action buttons appear). Like Windows, keep their bottom edge
+    /// fixed so they grow upward instead of over the taskbar.
+    private var bannerWatchTimer: Timer?
+    private var placedBannerHeights: [CFHashCode: CGFloat] = [:]
     
     override init() {
         super.init()
@@ -146,6 +149,7 @@ class NotificationPositionManager: NSObject, ObservableObject {
     private func stopObserver() {
         widgetMonitorTimer?.invalidate()
         widgetMonitorTimer = nil
+        stopBannerWatch()
         if let observer = axObserver {
             if let app = observedApp {
                 AXObserverRemoveNotification(observer, app, kAXWindowCreatedNotification as CFString)
@@ -213,19 +217,70 @@ class NotificationPositionManager: NSObject, ObservableObject {
             return
         }
 
+        // Use this banner's own size: a two-line banner is taller than the first one cached.
         let newPosition: (x: CGFloat, y: CGFloat) = calculateNewPosition(
             windowSize: cachedWindowSize,
-            notifSize: cachedNotifSize,
+            notifSize: CGSize(width: cachedNotifSize.width, height: notifSize.height),
             position: cachedPosition,
             padding: cachedPadding
         )
 
         setPosition(window, x: newPosition.x, y: newPosition.y)
+        placedBannerHeights[CFHash(window)] = notifSize.height
+        startBannerWatch()
 
         pollingEndTime = Date().addingTimeInterval(6.5)
         debugLog("Moved notification to \(currentPosition.displayName) at (\(newPosition.x), \(newPosition.y))")
     }
     
+    private func startBannerWatch() {
+        guard bannerWatchTimer == nil, currentPosition != .topRight else { return }
+        bannerWatchTimer = Timer.scheduledTimer(withTimeInterval: 0.15, repeats: true) { [weak self] _ in
+            self?.reanchorResizedBanners()
+        }
+    }
+
+    private func stopBannerWatch() {
+        bannerWatchTimer?.invalidate()
+        bannerWatchTimer = nil
+        placedBannerHeights.removeAll()
+    }
+
+    /// Moves a banner again when its height changed since it was placed; stops once no banner is shown.
+    private func reanchorResizedBanners() {
+        guard isEnabled, let pid = NSWorkspace.shared.runningApplications.first(where: {
+            $0.bundleIdentifier == notificationCenterBundleID
+        })?.processIdentifier else {
+            stopBannerWatch()
+            return
+        }
+
+        var windowsRef: AnyObject?
+        guard AXUIElementCopyAttributeValue(AXUIElementCreateApplication(pid), kAXWindowsAttribute as CFString, &windowsRef) == .success,
+              let windows = windowsRef as? [AXUIElement] else {
+            stopBannerWatch()
+            return
+        }
+
+        let targetSubroles = ["AXNotificationCenterBanner", "AXNotificationCenterAlert"]
+        var shownBanners = Set<CFHashCode>()
+        for window in windows {
+            guard let banner = findElementWithSubrole(root: window, targetSubroles: targetSubroles),
+                  let height = getSize(of: banner)?.height else { continue }
+            let key = CFHash(window)
+            shownBanners.insert(key)
+            if let placedHeight = placedBannerHeights[key], abs(height - placedHeight) > 0.5 {
+                debugLog("Banner height changed \(placedHeight) → \(height); re-anchoring")
+                moveNotification(window)
+            }
+        }
+
+        placedBannerHeights = placedBannerHeights.filter { shownBanners.contains($0.key) }
+        if shownBanners.isEmpty {
+            stopBannerWatch()
+        }
+    }
+
     private func moveAllNotifications() {
         guard isEnabled else { return }
         
@@ -298,20 +353,34 @@ class NotificationPositionManager: NSObject, ObservableObject {
         }
 
         let screen = NSScreen.main ?? NSScreen.screens.first
-        let dockSize: CGFloat = (screen?.frame.height ?? 0) - (screen?.visibleFrame.height ?? 0)
+        let bottomInset = screen.map(Self.bottomInset(of:)) ?? 0
         switch currentPosition {
         case .topLeft, .topMiddle, .topRight:
             newY = 0
+        // The banner sits position.y below the top of its window, so subtract that offset.
         case .middleLeft, .middleRight, .deadCenter:
-            newY = (windowSize.height - notifSize.height) / 2 - dockSize
+            newY = (windowSize.height - notifSize.height - bottomInset) / 2 - position.y
         case .bottomLeft, .bottomMiddle, .bottomRight:
-            newY = windowSize.height - notifSize.height - dockSize - paddingAboveDock
+            // Same gap below as macOS leaves on the right, so the banner sits square in the corner.
+            newY = windowSize.height - notifSize.height - bottomInset - padding - position.y
         }
 
         debugLog("Calculated new position - x: \(newX), y: \(newY)")
         return (newX, newY)
     }
     
+    /// Space taken at the bottom of the screen by the macOS Dock or by the WinDock taskbar,
+    /// whichever is taller, so bottom notifications sit above both.
+    private static func bottomInset(of screen: NSScreen) -> CGFloat {
+        let macDockInset = screen.visibleFrame.minY - screen.frame.minY
+        let taskbarInset = NSApp.windows
+            .filter { $0 is DockWindow && $0.isVisible && screen.frame.intersects($0.frame) }
+            .filter { abs($0.frame.minY - screen.frame.minY) < 2 && $0.frame.width > $0.frame.height }
+            .map { $0.frame.maxY - screen.frame.minY }
+            .max() ?? 0
+        return max(macDockInset, taskbarInset)
+    }
+
     private func checkForWidgetChanges() {
         guard let pollingEnd = pollingEndTime, Date() < pollingEnd else {
             return
