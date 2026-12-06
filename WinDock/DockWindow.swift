@@ -26,7 +26,7 @@ class DockWindow: NSPanel {
     
     private var hideTimer: Timer?
     private var trackingArea: NSTrackingArea?
-    private var dockView: NSHostingView<DockView>?
+    private var dockView: FirstMouseHostingView<DockView>?
     private var cancellables = Set<AnyCancellable>()
     private let fullscreenManager = FullscreenDetectionManager.shared
     private let visibilityManager = DockVisibilityManager.shared
@@ -132,7 +132,7 @@ class DockWindow: NSPanel {
     
     private func setupDockView() {
         let dockView = DockView(appManager: appManager)
-        let hostingView = NSHostingView(rootView: dockView)
+        let hostingView = FirstMouseHostingView(rootView: dockView)
         hostingView.translatesAutoresizingMaskIntoConstraints = false
         contentView = hostingView
         self.dockView = hostingView
@@ -325,4 +325,10 @@ func lockScreen() {
             AppLogger.shared.info("Lock screen triggered successfully")
         }
     }
+}
+
+/// The dock never becomes key, so without this the first click on it only focuses the panel
+/// and a button such as Start needs a second click.
+final class FirstMouseHostingView<Content: View>: NSHostingView<Content> {
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
 }
