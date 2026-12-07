@@ -248,6 +248,7 @@ class WindowsResizeManager: ObservableObject {
                 )
 
                 guard screenFrameCG.intersects(windowFrame) && windowFrame.intersects(dockAreaCG),
+                      !Self.fillsScreen(windowFrame, screen: screenFrameCG),
                       let app = Self.adjustableApp(pid: filteredWindow.pid) else {
                     continue
                 }
@@ -353,6 +354,15 @@ class WindowsResizeManager: ObservableObject {
         AXValueGetValue(posValue as! AXValue, .cgPoint, &origin)
         AXValueGetValue(sizeValue as! AXValue, .cgSize, &size)
         return CGRect(origin: origin, size: size)
+    }
+
+    /// A window as wide and as tall as the whole screen (a game in windowed full screen, such
+    /// as World of Warcraft) is meant to cover the taskbar. Moving it below the menu bar only
+    /// pushes its bottom edge off screen, so leave it alone.
+    static func fillsScreen(_ windowFrame: CGRect, screen screenFrameCG: CGRect) -> Bool {
+        let tolerance: CGFloat = 2
+        return windowFrame.width >= screenFrameCG.width - tolerance
+            && windowFrame.height >= screenFrameCG.height - tolerance
     }
 
     private static func framesMatch(_ a: CGRect, _ b: CGRect) -> Bool {
