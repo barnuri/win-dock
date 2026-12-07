@@ -125,19 +125,19 @@ struct DockView: View {
                 
                 // Right side - System tray
                 SystemTrayView()
-                    .padding(.trailing, 8)
+                    .padding(.trailing, 4)
+
+                // Far right - Show desktop strip, like Windows
+                if dockPosition == .bottom || dockPosition == .top {
+                    ShowDesktopButton()
+                }
             }
             .frame(width: geometry.size.width, height: 54)
         }
     }
     
     private func showDesktop() {
-        let script = """
-        tell application "System Events"
-            key code 103 using {command down}
-        end tell
-        """
-        executeAppleScript(script)
+        ShowDesktopController.shared.toggle()
     }
     
     @discardableResult
