@@ -316,7 +316,7 @@ class WindowsResizeManager: ObservableObject {
                     width: screen.visibleFrame.width,
                     height: screen.visibleFrame.height
                 )
-                if Self.framesMatch(windowFrame, visibleFrameCG), !isNativeFullScreen(axWindow),
+                if Self.isElectronApp(app), Self.framesMatch(windowFrame, visibleFrameCG), !isNativeFullScreen(axWindow),
                    let actual = axFrame(of: axWindow), !Self.framesMatch(actual, newFrame),
                    pressZoomButton(of: axWindow) {
                     AppLogger.shared.info("\(appName) kept its maximized frame; left zoom state and retrying")
@@ -385,6 +385,14 @@ class WindowsResizeManager: ObservableObject {
         guard AXUIElementCopyAttributeValue(axWindow, kAXZoomButtonAttribute as CFString, &buttonRef) == .success,
               let button = buttonRef else { return false }
         return AXUIElementPerformAction(button as! AXUIElement, kAXPressAction as CFString) == .success
+    }
+
+    /// The zoom-button retry is only for Electron apps. In other apps (games such as World of
+    /// Warcraft) the zoom button switches to full screen, which brings the app back to the front.
+    private static func isElectronApp(_ app: NSRunningApplication) -> Bool {
+        guard let bundleURL = app.bundleURL else { return false }
+        let framework = bundleURL.appendingPathComponent("Contents/Frameworks/Electron Framework.framework")
+        return FileManager.default.fileExists(atPath: framework.path)
     }
 
     /// NSRunningApplication lookup is an IPC round-trip, so it runs only for windows touching a dock area.

@@ -150,15 +150,16 @@ class FullscreenDetectionManager: ObservableObject {
         }
     }
 
-    /// Covers a display from (about) the top down to the bottom edge or past it, like a game in
-    /// windowed full screen (World of Warcraft: 0,37 with the display's full height). Normal
-    /// windows stop above the taskbar, so a window that reaches the bottom edge hides it.
-    static func windowCoversAnyDisplayToBottom(_ windowBounds: CGRect, displayBounds: [CGRect]) -> Bool {
+    /// As wide and as tall as a display, starting at (about) its top edge, like a game in full
+    /// screen mode (World of Warcraft: 0,0 or 0,37 with the display's full height). A game in
+    /// windowed mode is shorter (it stays below the menu bar), keeps the taskbar and is fitted
+    /// above it like any other window.
+    static func windowFillsAnyDisplay(_ windowBounds: CGRect, displayBounds: [CGRect]) -> Bool {
         displayBounds.contains { display in
             let topInset = windowBounds.minY - display.minY
             return abs(windowBounds.width - display.width) <= boundsTolerance &&
                 abs(windowBounds.minX - display.minX) <= boundsTolerance &&
-                windowBounds.maxY >= display.maxY - boundsTolerance &&
+                windowBounds.height >= display.height - boundsTolerance &&
                 topInset >= -boundsTolerance && topInset <= maxNotchInset
         }
     }
@@ -228,7 +229,7 @@ class FullscreenDetectionManager: ObservableObject {
             // does not keep the taskbar hidden.
             let isFrontmostScreenFiller = !matchesWholeDisplay && !isConfirmedNotchFullscreen
                 && ownerPID != nil && ownerPID == frontmostPID
-                && windowCoversAnyDisplayToBottom(bounds, displayBounds: displayBounds)
+                && windowFillsAnyDisplay(bounds, displayBounds: displayBounds)
             guard matchesWholeDisplay || isConfirmedNotchFullscreen || isFrontmostScreenFiller else {
                 continue
             }
