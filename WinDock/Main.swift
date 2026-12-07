@@ -147,6 +147,9 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         // on first launch (the singleton sets it up in its init)
         _ = LoginItemManager.shared
 
+        // System-wide Windows shortcuts such as Ctrl+Shift+Esc for Task Manager.
+        GlobalHotKeyManager.shared.start()
+
         // Initialize NotificationPositionManager to start background monitoring
         // This ensures notification positioning works immediately when app launches,
         // not just when settings page is opened

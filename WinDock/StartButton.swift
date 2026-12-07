@@ -7,7 +7,11 @@ struct StartButton: View {
     @State private var isPressed = false
     
     var body: some View {
-        Button(action: { showStartMenu.toggle() }) {
+        Button(action: {
+            // The dock panel never becomes key, so activate the app to let the menu's search field take typing.
+            if !showStartMenu { NSApp.activate(ignoringOtherApps: true) }
+            showStartMenu.toggle()
+        }) {
             ZStack {
                 RoundedRectangle(cornerRadius: 8)
                     .fill(backgroundFill)
@@ -44,7 +48,7 @@ struct StartButton: View {
                 isPressed = pressing
             }
         }, perform: {})
-        .help("Start Menu")
+        .help(Text("Start"))
         .popover(isPresented: $showStartMenu, arrowEdge: .top) {
             StartMenuView()
         }
