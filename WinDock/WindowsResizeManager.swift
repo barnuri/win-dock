@@ -302,22 +302,79 @@ class WindowsResizeManager: ObservableObject {
                     continue
                 }
 
-                if resized {
-                    if let sizeValue = AXValue.from(value: newFrame.size, type: .cgSize),
-                       AXUIElementSetAttributeValue(axWindow, kAXSizeAttribute as CFString, sizeValue) == .success {
-                        AppLogger.shared.info("Successfully resized window for \(app.localizedName ?? "Unknown")")
-                    } else {
-                        AppLogger.shared.error("Failed to resize window for \(app.localizedName ?? "Unknown")")
-                    }
-                }
-                if let positionValue = AXValue.from(value: newFrame.origin, type: .cgPoint),
-                   AXUIElementSetAttributeValue(axWindow, kAXPositionAttribute as CFString, positionValue) == .success {
-                    AppLogger.shared.info("Successfully moved window for \(app.localizedName ?? "Unknown")")
-                } else {
-                    AppLogger.shared.error("Failed to move window for \(app.localizedName ?? "Unknown")")
+                let appName = app.localizedName ?? "Unknown"
+                apply(newFrame, resized: resized, to: axWindow, appName: appName)
+
+                // Some apps (e.g. Electron apps such as Claude, Slack or Teams) keep their own
+                // "maximized" state after the green zoom button and snap the window straight back,
+                // so the AX calls have no lasting effect. Only for a window that fills the whole
+                // visible frame (i.e. zoomed): leave the zoom state via its zoom button, then retry.
+                let visibleFrameCG = CGRect(
+                    x: screen.visibleFrame.minX,
+                    y: mainScreenHeight - screen.visibleFrame.maxY,
+                    width: screen.visibleFrame.width,
+                    height: screen.visibleFrame.height
+                )
+                if Self.framesMatch(windowFrame, visibleFrameCG), !isNativeFullScreen(axWindow),
+                   let actual = axFrame(of: axWindow), !Self.framesMatch(actual, newFrame),
+                   pressZoomButton(of: axWindow) {
+                    AppLogger.shared.info("\(appName) kept its maximized frame; left zoom state and retrying")
+                    apply(newFrame, resized: true, to: axWindow, appName: appName)
                 }
             }
         }
+    }
+
+    private func apply(_ frame: CGRect, resized: Bool, to axWindow: AXUIElement, appName: String) {
+        if resized {
+            if let sizeValue = AXValue.from(value: frame.size, type: .cgSize),
+               AXUIElementSetAttributeValue(axWindow, kAXSizeAttribute as CFString, sizeValue) == .success {
+                AppLogger.shared.info("Successfully resized window for \(appName)")
+            } else {
+                AppLogger.shared.error("Failed to resize window for \(appName)")
+            }
+        }
+        if let positionValue = AXValue.from(value: frame.origin, type: .cgPoint),
+           AXUIElementSetAttributeValue(axWindow, kAXPositionAttribute as CFString, positionValue) == .success {
+            AppLogger.shared.info("Successfully moved window for \(appName)")
+        } else {
+            AppLogger.shared.error("Failed to move window for \(appName)")
+        }
+    }
+
+    private func axFrame(of axWindow: AXUIElement) -> CGRect? {
+        var posRef: CFTypeRef?
+        var sizeRef: CFTypeRef?
+        guard AXUIElementCopyAttributeValue(axWindow, kAXPositionAttribute as CFString, &posRef) == .success,
+              AXUIElementCopyAttributeValue(axWindow, kAXSizeAttribute as CFString, &sizeRef) == .success,
+              let posValue = posRef, let sizeValue = sizeRef else { return nil }
+        var origin = CGPoint.zero
+        var size = CGSize.zero
+        AXValueGetValue(posValue as! AXValue, .cgPoint, &origin)
+        AXValueGetValue(sizeValue as! AXValue, .cgSize, &size)
+        return CGRect(origin: origin, size: size)
+    }
+
+    private static func framesMatch(_ a: CGRect, _ b: CGRect) -> Bool {
+        abs(a.minX - b.minX) < 2 && abs(a.minY - b.minY) < 2
+            && abs(a.width - b.width) < 2 && abs(a.height - b.height) < 2
+    }
+
+    /// A native full-screen window (green button without Option) lives in its own Space; on
+    /// notched displays its frame equals the visible frame, so it must be ruled out explicitly.
+    private func isNativeFullScreen(_ axWindow: AXUIElement) -> Bool {
+        var valueRef: CFTypeRef?
+        guard AXUIElementCopyAttributeValue(axWindow, "AXFullScreen" as CFString, &valueRef) == .success else {
+            return false
+        }
+        return (valueRef as? Bool) ?? false
+    }
+
+    private func pressZoomButton(of axWindow: AXUIElement) -> Bool {
+        var buttonRef: CFTypeRef?
+        guard AXUIElementCopyAttributeValue(axWindow, kAXZoomButtonAttribute as CFString, &buttonRef) == .success,
+              let button = buttonRef else { return false }
+        return AXUIElementPerformAction(button as! AXUIElement, kAXPressAction as CFString) == .success
     }
 
     /// NSRunningApplication lookup is an IPC round-trip, so it runs only for windows touching a dock area.

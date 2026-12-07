@@ -11,6 +11,7 @@ class FullscreenDetectionManager: ObservableObject {
     private var monitoringGeneration = 0
     private static let maxDisplayCount: UInt32 = 32
     private static let boundsTolerance: CGFloat = 2
+    private static let maxNotchInset: CGFloat = 64
     
     private init() {}
     
@@ -127,6 +128,39 @@ class FullscreenDetectionManager: ObservableObject {
         }
     }
 
+    /// Same width and bottom edge as a display, with only a small strip free at the top
+    /// (the notch area that macOS keeps out of full-screen windows).
+    static func windowMatchesAnyDisplayBelowTopInset(_ windowBounds: CGRect, displayBounds: [CGRect]) -> Bool {
+        displayBounds.contains { display in
+            let topInset = windowBounds.minY - display.minY
+            return abs(windowBounds.width - display.width) <= boundsTolerance &&
+                abs(windowBounds.minX - display.minX) <= boundsTolerance &&
+                abs(windowBounds.maxY - display.maxY) <= boundsTolerance &&
+                topInset > boundsTolerance && topInset <= maxNotchInset
+        }
+    }
+
+    /// A zoomed window with the menu bar visible can have exactly the same frame, so the
+    /// window's own AXFullScreen flag decides.
+    private static func isNativeFullScreenWindow(pid: Int32, frame: CGRect) -> Bool {
+        let axApp = AXUIElementCreateApplication(pid)
+        var windowsRef: CFTypeRef?
+        guard AXUIElementCopyAttributeValue(axApp, kAXWindowsAttribute as CFString, &windowsRef) == .success,
+              let axWindows = windowsRef as? [AXUIElement] else { return false }
+
+        return axWindows.contains { axWindow in
+            var fullScreenRef: CFTypeRef?
+            var positionRef: CFTypeRef?
+            guard AXUIElementCopyAttributeValue(axWindow, "AXFullScreen" as CFString, &fullScreenRef) == .success,
+                  (fullScreenRef as? Bool) == true,
+                  AXUIElementCopyAttributeValue(axWindow, kAXPositionAttribute as CFString, &positionRef) == .success,
+                  let positionValue = positionRef else { return false }
+            var origin = CGPoint.zero
+            AXValueGetValue(positionValue as! AXValue, .cgPoint, &origin)
+            return abs(origin.x - frame.minX) <= boundsTolerance && abs(origin.y - frame.minY) <= boundsTolerance
+        }
+    }
+
     private static func detectFullscreenWindow(displayBounds: [CGRect]) -> Bool {
         guard !displayBounds.isEmpty else { return false }
 
@@ -156,10 +190,18 @@ class FullscreenDetectionManager: ObservableObject {
                 continue
             }
 
-            // Window and display bounds are both in CG global coordinates (top-left origin)
-            guard windowMatchesAnyDisplay(bounds, displayBounds: displayBounds),
-                  let windowName = windowInfo[kCGWindowName as String] as? String,
-                  !windowName.isEmpty else {
+            // Window and display bounds are both in CG global coordinates (top-left origin).
+            // On notched displays a native full-screen window leaves the notch strip free, so it
+            // only fills the display below the top inset; confirm those through AXFullScreen.
+            // The AX check also stands in for the window-name check, since window names are
+            // only readable with Screen Recording permission.
+            let ownerPID = windowInfo[kCGWindowOwnerPID as String] as? Int32
+            let windowName = windowInfo[kCGWindowName as String] as? String ?? ""
+            let matchesWholeDisplay = windowMatchesAnyDisplay(bounds, displayBounds: displayBounds) && !windowName.isEmpty
+            let isConfirmedNotchFullscreen = !matchesWholeDisplay
+                && windowMatchesAnyDisplayBelowTopInset(bounds, displayBounds: displayBounds)
+                && ownerPID.map { isNativeFullScreenWindow(pid: $0, frame: bounds) } == true
+            guard matchesWholeDisplay || isConfirmedNotchFullscreen else {
                 continue
             }
 
