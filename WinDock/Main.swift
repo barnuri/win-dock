@@ -150,6 +150,9 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         // System-wide Windows shortcuts such as Ctrl+Shift+Esc for Task Manager.
         GlobalHotKeyManager.shared.start()
 
+        // Green window button maximizes above the taskbar, like Windows (setting can switch it off).
+        ZoomButtonMaximizer.shared.start()
+
         // Initialize NotificationPositionManager to start background monitoring
         // This ensures notification positioning works immediately when app launches,
         // not just when settings page is opened
