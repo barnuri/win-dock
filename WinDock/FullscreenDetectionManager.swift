@@ -58,6 +58,15 @@ class FullscreenDetectionManager: ObservableObject {
             object: nil
         )
 
+        // Switching to another app (Cmd+Tab, a click) must show or hide the taskbar right away,
+        // not only at the next safety poll.
+        NSWorkspace.shared.notificationCenter.addObserver(
+            self,
+            selector: #selector(appDidBecomeActive),
+            name: NSWorkspace.didActivateApplicationNotification,
+            object: nil
+        )
+
         AppLogger.shared.info("FullscreenDetectionManager started monitoring")
     }
     
@@ -93,8 +102,9 @@ class FullscreenDetectionManager: ObservableObject {
             return
         }
 
+        let frontmostPID = NSWorkspace.shared.frontmostApplication?.processIdentifier
         DispatchQueue.global(qos: .utility).async { [weak self] in
-            let detected = Self.detectFullscreenWindow(displayBounds: Self.activeDisplayBounds())
+            let detected = Self.detectFullscreenWindow(displayBounds: Self.activeDisplayBounds(), frontmostPID: frontmostPID)
             DispatchQueue.main.async {
                 guard let self = self else { return }
                 let previousState = self.hasFullscreenWindow
@@ -140,6 +150,20 @@ class FullscreenDetectionManager: ObservableObject {
         }
     }
 
+    /// As wide and as tall as a display, starting at (about) its top edge, like a game in full
+    /// screen mode (World of Warcraft: 0,0 or 0,37 with the display's full height). A game in
+    /// windowed mode is shorter (it stays below the menu bar), keeps the taskbar and is fitted
+    /// above it like any other window.
+    static func windowFillsAnyDisplay(_ windowBounds: CGRect, displayBounds: [CGRect]) -> Bool {
+        displayBounds.contains { display in
+            let topInset = windowBounds.minY - display.minY
+            return abs(windowBounds.width - display.width) <= boundsTolerance &&
+                abs(windowBounds.minX - display.minX) <= boundsTolerance &&
+                windowBounds.height >= display.height - boundsTolerance &&
+                topInset >= -boundsTolerance && topInset <= maxNotchInset
+        }
+    }
+
     /// A zoomed window with the menu bar visible can have exactly the same frame, so the
     /// window's own AXFullScreen flag decides.
     private static func isNativeFullScreenWindow(pid: Int32, frame: CGRect) -> Bool {
@@ -161,7 +185,7 @@ class FullscreenDetectionManager: ObservableObject {
         }
     }
 
-    private static func detectFullscreenWindow(displayBounds: [CGRect]) -> Bool {
+    private static func detectFullscreenWindow(displayBounds: [CGRect], frontmostPID: Int32?) -> Bool {
         guard !displayBounds.isEmpty else { return false }
 
         // Get all on-screen windows
@@ -201,7 +225,12 @@ class FullscreenDetectionManager: ObservableObject {
             let isConfirmedNotchFullscreen = !matchesWholeDisplay
                 && windowMatchesAnyDisplayBelowTopInset(bounds, displayBounds: displayBounds)
                 && ownerPID.map { isNativeFullScreenWindow(pid: $0, frame: bounds) } == true
-            guard matchesWholeDisplay || isConfirmedNotchFullscreen else {
+            // Only the app in front counts here, so a game left open behind other windows
+            // does not keep the taskbar hidden.
+            let isFrontmostScreenFiller = !matchesWholeDisplay && !isConfirmedNotchFullscreen
+                && ownerPID != nil && ownerPID == frontmostPID
+                && windowFillsAnyDisplay(bounds, displayBounds: displayBounds)
+            guard matchesWholeDisplay || isConfirmedNotchFullscreen || isFrontmostScreenFiller else {
                 continue
             }
 

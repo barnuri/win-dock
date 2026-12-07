@@ -248,6 +248,7 @@ class WindowsResizeManager: ObservableObject {
                 )
 
                 guard screenFrameCG.intersects(windowFrame) && windowFrame.intersects(dockAreaCG),
+                      !Self.fillsScreen(windowFrame, screen: screenFrameCG),
                       let app = Self.adjustableApp(pid: filteredWindow.pid) else {
                     continue
                 }
@@ -315,7 +316,7 @@ class WindowsResizeManager: ObservableObject {
                     width: screen.visibleFrame.width,
                     height: screen.visibleFrame.height
                 )
-                if Self.framesMatch(windowFrame, visibleFrameCG), !isNativeFullScreen(axWindow),
+                if Self.isElectronApp(app), Self.framesMatch(windowFrame, visibleFrameCG), !isNativeFullScreen(axWindow),
                    let actual = axFrame(of: axWindow), !Self.framesMatch(actual, newFrame),
                    pressZoomButton(of: axWindow) {
                     AppLogger.shared.info("\(appName) kept its maximized frame; left zoom state and retrying")
@@ -355,6 +356,15 @@ class WindowsResizeManager: ObservableObject {
         return CGRect(origin: origin, size: size)
     }
 
+    /// A window as wide and as tall as the whole screen (a game in windowed full screen, such
+    /// as World of Warcraft) is meant to cover the taskbar. Moving it below the menu bar only
+    /// pushes its bottom edge off screen, so leave it alone.
+    static func fillsScreen(_ windowFrame: CGRect, screen screenFrameCG: CGRect) -> Bool {
+        let tolerance: CGFloat = 2
+        return windowFrame.width >= screenFrameCG.width - tolerance
+            && windowFrame.height >= screenFrameCG.height - tolerance
+    }
+
     private static func framesMatch(_ a: CGRect, _ b: CGRect) -> Bool {
         abs(a.minX - b.minX) < 2 && abs(a.minY - b.minY) < 2
             && abs(a.width - b.width) < 2 && abs(a.height - b.height) < 2
@@ -375,6 +385,14 @@ class WindowsResizeManager: ObservableObject {
         guard AXUIElementCopyAttributeValue(axWindow, kAXZoomButtonAttribute as CFString, &buttonRef) == .success,
               let button = buttonRef else { return false }
         return AXUIElementPerformAction(button as! AXUIElement, kAXPressAction as CFString) == .success
+    }
+
+    /// The zoom-button retry is only for Electron apps. In other apps (games such as World of
+    /// Warcraft) the zoom button switches to full screen, which brings the app back to the front.
+    private static func isElectronApp(_ app: NSRunningApplication) -> Bool {
+        guard let bundleURL = app.bundleURL else { return false }
+        let framework = bundleURL.appendingPathComponent("Contents/Frameworks/Electron Framework.framework")
+        return FileManager.default.fileExists(atPath: framework.path)
     }
 
     /// NSRunningApplication lookup is an IPC round-trip, so it runs only for windows touching a dock area.
